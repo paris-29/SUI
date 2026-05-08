@@ -1,0 +1,10 @@
+[package]
+name = "sui"
+version = "0.1.0"
+edition = "2021"
+description = "Shell UI - A terminal-based desktop environment for headless servers"
+
+[dependencies]
+ratatui = "0.26"
+crossterm = "0.28"
+chrono = "0.4"
