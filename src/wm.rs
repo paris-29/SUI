@@ -130,6 +130,28 @@ impl WindowManager {
         self.focus_window(self.windows[0].id);
     }
 
+    pub fn all_minimized(&self) -> bool {
+        self.windows.iter().all(|w| w.state == WindowState::Minimized)
+    }
+
+    pub fn minimize_all(&mut self) {
+        for win in &mut self.windows {
+            win.state = WindowState::Minimized;
+        }
+        self.focused = None;
+    }
+
+    pub fn restore_all(&mut self) {
+        for win in &mut self.windows {
+            if win.state == WindowState::Minimized {
+                win.state = WindowState::Normal;
+            }
+        }
+        if let Some(last) = self.windows.last() {
+            self.focused = Some(last.id);
+        }
+    }
+
     pub fn toggle_minimize(&mut self, id: u64) {
         if let Some(win) = self.windows.iter_mut().find(|w| w.id == id) {
             win.state = if win.state == WindowState::Minimized {

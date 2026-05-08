@@ -16,7 +16,6 @@ enum SettingsTab {
     Appearance,
     About,
 }
-
 pub struct SettingsApplet {
     tab: SettingsTab,
     scroll: usize,
@@ -25,8 +24,8 @@ pub struct SettingsApplet {
     theme_scroll: usize,
     bg_mode: BgMode,
     bg_modes: Vec<BgMode>,
-    bg_scroll: usize,
     show_widgets: bool,
+    analog_clock: bool,
 }
 
 impl SettingsApplet {
@@ -39,8 +38,8 @@ impl SettingsApplet {
             theme_scroll: 0,
             bg_mode: current_bg,
             bg_modes: BgMode::all().to_vec(),
-            bg_scroll: 0,
             show_widgets: current_widgets,
+            analog_clock: true,
         }
     }
 
@@ -56,9 +55,8 @@ impl SettingsApplet {
         self.bg_mode
     }
     
-    pub fn show_widgets(&self) -> bool {
-        self.show_widgets
-    }
+    pub fn show_widgets(&self) -> bool { self.show_widgets }
+    pub fn analog_clock(&self) -> bool { self.analog_clock }
 }
 
 impl Applet for SettingsApplet {
@@ -156,7 +154,7 @@ impl Applet for SettingsApplet {
                         true
                     }
                     KeyCode::Down => {
-                        self.theme_scroll = (self.theme_scroll + 1).min(self.themes.len() + 1);
+                        self.theme_scroll = (self.theme_scroll + 1).min(self.themes.len() + 2);
                         true
                     }
                     KeyCode::Enter | KeyCode::Char(' ') => {
@@ -171,6 +169,9 @@ impl Applet for SettingsApplet {
                         } else if self.theme_scroll == total_themes + 1 {
                             // Toggle widgets
                             self.show_widgets = !self.show_widgets;
+                        } else if self.theme_scroll == total_themes + 2 {
+                            // Toggle analog clock
+                            self.analog_clock = !self.analog_clock;
                         }
                         true
                     }
@@ -305,8 +306,7 @@ impl SettingsApplet {
         }
 
         let max_visible = area.height.saturating_sub(4) as usize;
-        let total_items = self.themes.len() + 2;
-        let mut visible_count = 0;
+        let total_items = self.themes.len() + 3;
         
         let start_idx = if self.theme_scroll >= max_visible {
             self.theme_scroll.saturating_sub(max_visible - 1)
@@ -339,6 +339,8 @@ impl SettingsApplet {
                 display = format!("Background Mode: {}", self.bg_mode.name());
             } else if idx == self.themes.len() + 1 {
                 display = format!("Desktop Widgets: {}", if self.show_widgets { "On" } else { "Off" });
+            } else if idx == self.themes.len() + 2 {
+                display = format!("Analog Clock: {}", if self.analog_clock { "On" } else { "Off" });
             }
 
             let sel_mark = if selected { " ▶ " } else { "   " };

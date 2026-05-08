@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Style},
+    style::{Color, Modifier, Style},
     widgets::Widget,
 };
 
@@ -430,57 +430,79 @@ fn render_waves(area: Rect, buf: &mut Buffer, theme: &Theme, counter: u64) {
     }
 }
 
-pub fn render_desktop_widgets(area: Rect, buf: &mut Buffer, theme: &Theme, distro: Distro, os_info: &crate::branding::OsInfo, counter: u64) {
+pub fn render_desktop_widgets(area: Rect, buf: &mut Buffer, theme: &Theme, _distro: Distro, os_info: &crate::branding::OsInfo, counter: u64, analog_clock: bool) {
     if area.width < 30 || area.height < 15 {
         return;
     }
 
-    // Draw Analog Clock Top Right
-    let clock_w = 20;
+    // Draw Clock Top Right
+    let clock_w = 22;
     let clock_h = 10;
     let cx = area.x + area.width.saturating_sub(clock_w + 2);
     let cy = area.y + 2;
 
     let now = chrono::Local::now();
-    let second = now.format("%S").to_string().parse::<u32>().unwrap_or(0);
-    let minute = now.format("%M").to_string().parse::<u32>().unwrap_or(0);
-    let hour = now.format("%H").to_string().parse::<u32>().unwrap_or(0) % 12;
 
-    let r = (clock_w.min(clock_h * 2) / 2).saturating_sub(1) as f64;
-    let center_x = cx + clock_w / 2;
-    let center_y = cy + clock_h / 2;
+    if analog_clock {
+        let second = now.format("%S").to_string().parse::<u32>().unwrap_or(0);
+        let minute = now.format("%M").to_string().parse::<u32>().unwrap_or(0);
+        let hour = now.format("%H").to_string().parse::<u32>().unwrap_or(0) % 12;
 
-    for a in 0..60 {
-        let angle = a as f64 * std::f64::consts::PI * 2.0 / 60.0;
-        let px = (center_x as f64 + r * angle.sin()).round() as u16;
-        let py = (center_y as f64 - (r * angle.cos()) / 2.0).round() as u16;
-        if px < area.x + area.width && py < area.y + area.height {
-            if a % 5 == 0 {
-                buf.get_mut(px, py).set_char('•').set_style(Style::default().fg(theme.accent).bg(theme.desktop_bg));
-            } else {
-                buf.get_mut(px, py).set_char('·').set_style(Style::default().fg(Color::DarkGray).bg(theme.desktop_bg));
+        let r = (clock_w.min(clock_h * 2) / 2).saturating_sub(1) as f64;
+        let center_x = cx + clock_w / 2;
+        let center_y = cy + clock_h / 2;
+
+        for a in 0..60 {
+            let angle = a as f64 * std::f64::consts::PI * 2.0 / 60.0;
+            let px = (center_x as f64 + r * angle.sin()).round() as u16;
+            let py = (center_y as f64 - (r * angle.cos()) / 2.0).round() as u16;
+            if px < area.x + area.width && py < area.y + area.height {
+                if a % 5 == 0 {
+                    buf.get_mut(px, py).set_char('•').set_style(Style::default().fg(theme.accent).bg(theme.desktop_bg));
+                } else {
+                    buf.get_mut(px, py).set_char('·').set_style(Style::default().fg(Color::DarkGray).bg(theme.desktop_bg));
+                }
+            }
+        }
+
+        let draw_hand = |buf: &mut Buffer, angle: f64, length: f64, ch: char, color: Color| {
+            for l in 0..=(length as usize) {
+                let px = (center_x as f64 + (l as f64) * angle.sin()).round() as u16;
+                let py = (center_y as f64 - ((l as f64) * angle.cos()) / 2.0).round() as u16;
+                if px < area.x + area.width && py < area.y + area.height {
+                    buf.get_mut(px, py).set_char(ch).set_style(Style::default().fg(color).bg(theme.desktop_bg));
+                }
+            }
+        };
+
+        let s_angle = second as f64 * std::f64::consts::PI * 2.0 / 60.0;
+        let m_angle = (minute as f64 + second as f64 / 60.0) * std::f64::consts::PI * 2.0 / 60.0;
+        let h_angle = (hour as f64 + minute as f64 / 60.0) * std::f64::consts::PI * 2.0 / 12.0;
+
+        draw_hand(buf, h_angle, r * 0.5, '█', theme.fg);
+        draw_hand(buf, m_angle, r * 0.8, '▓', theme.fg);
+        draw_hand(buf, s_angle, r * 0.9, '│', Color::Red);
+        buf.get_mut(center_x, center_y).set_char('O').set_style(Style::default().fg(theme.accent).bg(theme.desktop_bg));
+    } else {
+        // Digital Clock
+        let time_str = now.format("%H:%M:%S").to_string();
+        let date_str = now.format("%Y-%m-%d").to_string();
+        
+        let tx = cx + (clock_w.saturating_sub(time_str.len() as u16)) / 2;
+        for (i, ch) in time_str.chars().enumerate() {
+            let px = tx + i as u16;
+            if px < area.x + area.width {
+                buf.get_mut(px, cy + 2).set_char(ch).set_style(Style::default().fg(theme.accent).bg(theme.desktop_bg).add_modifier(Modifier::BOLD));
+            }
+        }
+        let dx = cx + (clock_w.saturating_sub(date_str.len() as u16)) / 2;
+        for (i, ch) in date_str.chars().enumerate() {
+            let px = dx + i as u16;
+            if px < area.x + area.width {
+                buf.get_mut(px, cy + 4).set_char(ch).set_style(Style::default().fg(theme.fg).bg(theme.desktop_bg));
             }
         }
     }
-
-    let draw_hand = |buf: &mut Buffer, angle: f64, length: f64, ch: char, color: Color| {
-        for l in 0..=(length as usize) {
-            let px = (center_x as f64 + (l as f64) * angle.sin()).round() as u16;
-            let py = (center_y as f64 - ((l as f64) * angle.cos()) / 2.0).round() as u16;
-            if px < area.x + area.width && py < area.y + area.height {
-                buf.get_mut(px, py).set_char(ch).set_style(Style::default().fg(color).bg(theme.desktop_bg));
-            }
-        }
-    };
-
-    let s_angle = second as f64 * std::f64::consts::PI * 2.0 / 60.0;
-    let m_angle = (minute as f64 + second as f64 / 60.0) * std::f64::consts::PI * 2.0 / 60.0;
-    let h_angle = (hour as f64 + minute as f64 / 60.0) * std::f64::consts::PI * 2.0 / 12.0;
-
-    draw_hand(buf, h_angle, r * 0.5, '█', theme.fg);
-    draw_hand(buf, m_angle, r * 0.8, '▓', theme.fg);
-    draw_hand(buf, s_angle, r * 0.9, '│', Color::Red);
-    buf.get_mut(center_x, center_y).set_char('O').set_style(Style::default().fg(theme.accent).bg(theme.desktop_bg));
     
     // Draw System Info below clock
     let sys_y = cy + clock_h + 1;
@@ -511,6 +533,45 @@ pub fn render_desktop_widgets(area: Rect, buf: &mut Buffer, theme: &Theme, distr
             let px = cx + j as u16;
             if px < area.x + area.width && y < area.y + area.height {
                 buf.get_mut(px, y).set_char(ch).set_style(Style::default().fg(theme.fg).bg(theme.desktop_bg));
+            }
+        }
+    }
+
+    // Puzzle Game Widget (Bottom Right)
+    let puzzle_w = 16;
+    let puzzle_h = 7;
+    let px = area.x + area.width.saturating_sub(puzzle_w + 2);
+    let py = area.y + area.height.saturating_sub(puzzle_h + 3);
+    
+    let puzzle_title = " Puzzle Game ";
+    for (i, ch) in puzzle_title.chars().enumerate() {
+        let pxx = px + i as u16;
+        if pxx < area.x + area.width && py < area.y + area.height {
+            buf.get_mut(pxx, py).set_char(ch).set_style(Style::default().fg(theme.accent).bg(theme.desktop_bg));
+        }
+    }
+
+    let mut tiles = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0];
+    // Simple shuffle based on counter
+    for i in 0..(counter % 20) as usize {
+        tiles.swap(i % 16, (i * 7) % 16);
+    }
+
+    for r in 0..4 {
+        for c in 0..4 {
+            let val = tiles[r * 4 + c];
+            let tx = px + (c as u16 * 4);
+            let ty = py + 1 + r as u16;
+            if tx + 3 < area.x + area.width && ty < area.y + area.height {
+                if val == 0 {
+                    for i in 0..3 { buf.get_mut(tx + i, ty).set_char('.').set_style(Style::default().fg(Color::DarkGray).bg(theme.desktop_bg)); }
+                } else {
+                    let s = format!("{:>2}", val);
+                    buf.get_mut(tx, ty).set_char('[').set_style(Style::default().fg(Color::DarkGray).bg(theme.desktop_bg));
+                    buf.get_mut(tx + 1, ty).set_char(s.chars().nth(0).unwrap()).set_style(Style::default().fg(theme.fg).bg(theme.desktop_bg));
+                    buf.get_mut(tx + 2, ty).set_char(s.chars().nth(1).unwrap()).set_style(Style::default().fg(theme.fg).bg(theme.desktop_bg));
+                    buf.get_mut(tx + 3, ty).set_char(']').set_style(Style::default().fg(Color::DarkGray).bg(theme.desktop_bg));
+                }
             }
         }
     }

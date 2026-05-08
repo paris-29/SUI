@@ -83,31 +83,45 @@ impl TerminalApplet {
             return;
         }
 
-        if trimmed.starts_with("cd ") {
-            let dir = trimmed[3..].trim();
-            let target = if dir == "~" || dir.is_empty() {
-                std::env::var("HOME").unwrap_or_else(|_| "/".to_string())
-            } else if dir.starts_with('/') {
-                dir.to_string()
-            } else {
-                let current = std::path::Path::new(&self.cwd);
-                current.join(dir).to_string_lossy().to_string()
-            };
-            match std::env::set_current_dir(&target) {
-                Ok(()) => {
-                    self.cwd = std::env::current_dir()
-                        .map(|p| p.to_string_lossy().to_string())
-                        .unwrap_or_else(|_| target);
-                    self.last_exit_ok = true;
-                    self.update_prompt();
-                }
-                Err(e) => {
-                    self.lines.push(format!("  cd: {}", e));
-                    self.last_exit_ok = false;
-                    self.update_prompt();
-                }
-            }
+        if trimmed == "cd.." {
+            self.execute_command("cd ..");
             return;
+        }
+
+        if trimmed.starts_with("cd") {
+            let dir = if trimmed.starts_with("cd ") {
+                trimmed[3..].trim()
+            } else if trimmed == "cd" {
+                "~"
+            } else {
+                ""
+            };
+            
+            if !dir.is_empty() || trimmed == "cd" {
+                let target = if dir == "~" || dir.is_empty() {
+                    std::env::var("HOME").unwrap_or_else(|_| "/".to_string())
+                } else if dir.starts_with('/') {
+                    dir.to_string()
+                } else {
+                    let current = std::path::Path::new(&self.cwd);
+                    current.join(dir).to_string_lossy().to_string()
+                };
+                match std::env::set_current_dir(&target) {
+                    Ok(()) => {
+                        self.cwd = std::env::current_dir()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_else(|_| target);
+                        self.last_exit_ok = true;
+                        self.update_prompt();
+                    }
+                    Err(e) => {
+                        self.lines.push(format!("  cd: {}", e));
+                        self.last_exit_ok = false;
+                        self.update_prompt();
+                    }
+                }
+                return;
+            }
         }
 
         match std::process::Command::new("sh")
@@ -254,12 +268,25 @@ impl Applet for TerminalApplet {
                 self.input = format!("{}{}", new_before, after);
                 true
             }
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.input.clear();
+                self.cursor_pos = 0;
+                self.lines.push(format!("{}^C", self.prompt));
+                self.update_prompt();
+                true
+            }
             KeyCode::Char('a') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.cursor_pos = 0;
                 true
             }
             KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.cursor_pos = self.input.chars().count();
+                true
+            }
+            KeyCode::Char(' ') => {
+                let byte_idx: usize = self.input.chars().take(self.cursor_pos).map(|c| c.len_utf8()).sum();
+                self.input.insert(byte_idx, ' ');
+                self.cursor_pos += 1;
                 true
             }
             KeyCode::Char(c) => {
@@ -560,10 +587,10 @@ impl MonitorApplet {
             .trim()
             .to_string();
 
-        let mut cpu_history = std::collections::VecDeque::with_capacity(30);
-        cpu_history.resize(30, 0.0);
-        let mut mem_history = std::collections::VecDeque::with_capacity(30);
-        mem_history.resize(30, 0.0);
+        let mut cpu_history = std::collections::VecDeque::with_capacity(100);
+        cpu_history.resize(100, 0.0);
+        let mut mem_history = std::collections::VecDeque::with_capacity(100);
+        mem_history.resize(100, 0.0);
 
         Self {
             hostname,
@@ -607,7 +634,7 @@ impl MonitorApplet {
                 .skip(1)
                 .filter_map(|s| s.parse().ok())
                 .collect();
-            if parts.len() >= 3 {
+            if parts.len() >= 4 {
                 let idle = parts[3];
                 let total: u64 = parts.iter().sum();
                 if total > 0 {
@@ -661,6 +688,23 @@ impl MonitorApplet {
                 buf.get_mut(cx, y)
                     .set_char('░')
                     .set_style(Style::default().fg(Color::DarkGray).bg(theme.bg));
+            }
+        }
+    }
+
+    fn render_sparkline(&self, buf: &mut Buffer, x: u16, y: u16, width: u16, history: &std::collections::VecDeque<f64>, fg: Color, bg: Color) {
+        let sparks = [' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        let w = width as usize;
+        let start_idx = history.len().saturating_sub(w);
+        
+        let mut cx = x;
+        for &val in history.iter().skip(start_idx).take(w) {
+            let val = val.clamp(0.0, 100.0);
+            let spark_idx = ((val / 100.0) * (sparks.len() as f64 - 1.0)).round() as usize;
+            let ch = sparks[spark_idx];
+            if cx < x + width {
+                buf.get_mut(cx, y).set_char(ch).set_style(Style::default().fg(fg).bg(bg));
+                cx += 1;
             }
         }
     }
@@ -776,66 +820,8 @@ impl Applet for MonitorApplet {
     }
 
     fn update(&mut self) {
-        // Fetch metrics
-        if let Ok(content) = std::fs::read_to_string("/proc/stat") {
-            if let Some(line) = content.lines().next() {
-                let parts: Vec<u64> = line.split_whitespace().skip(1).filter_map(|s| s.parse().ok()).collect();
-                if parts.len() >= 3 {
-                    let idle = parts[3];
-                    let total: u64 = parts.iter().sum();
-                    if total > 0 {
-                        self.cpu_percent = (total.saturating_sub(idle)) as f64 / total as f64 * 100.0;
-                        self.cpu_history.push_back(self.cpu_percent);
-                        if self.cpu_history.len() > 100 { self.cpu_history.pop_front(); }
-                    }
-                }
-            }
-        }
-
-        if let Ok(content) = std::fs::read_to_string("/proc/meminfo") {
-            let mut total = 0u64;
-            let mut available = 0u64;
-            for line in content.lines() {
-                if line.starts_with("MemTotal:") { total = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0); }
-                if line.starts_with("MemAvailable:") { available = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0); }
-            }
-            if total > 0 {
-                self.mem_total = total;
-                self.mem_used = total.saturating_sub(available);
-                let pct = (self.mem_used as f64 / total as f64) * 100.0;
-                self.mem_history.push_back(pct);
-                if self.mem_history.len() > 100 { self.mem_history.pop_front(); }
-            }
-        }
-    }
-}
-
-impl MonitorApplet {
-    fn render_sparkline(&self, buf: &mut Buffer, x: u16, y: u16, width: u16, history: &std::collections::VecDeque<f64>, fg: Color, bg: Color) {
-        let sparks = [' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-        let w = width as usize;
-        let start_idx = history.len().saturating_sub(w);
-        
-        let mut cx = x;
-        for &val in history.iter().skip(start_idx).take(w) {
-            let val = val.clamp(0.0, 100.0);
-            let spark_idx = ((val / 100.0) * (sparks.len() as f64 - 1.0)).round() as usize;
-            let ch = sparks[spark_idx];
-            if cx < x + width {
-                buf.get_mut(cx, y).set_char(ch).set_style(Style::default().fg(fg).bg(bg));
-                cx += 1;
-            }
-        }
-    }
-}
-
-    fn handle_key(&mut self, _key: &KeyEvent) -> bool {
-        false
-    }
-
-    fn update(&mut self) {
         self.update_counter = self.update_counter.wrapping_add(1);
-        if self.update_counter % 10 == 0 {
+        if self.update_counter % 5 == 0 {
             self.cpu_percent = self.read_cpu();
             let (total, _avail, used) = self.read_meminfo();
             self.mem_total = total;
@@ -1010,10 +996,20 @@ impl Applet for TaskManagerApplet {
             return;
         }
 
+        let total_cpu: f64 = self.processes.iter().map(|p| p.cpu).sum();
+        let summary = format!(" Total CPU: {:.1}% | Processes: {}", total_cpu, self.processes.len());
+        for (i, ch) in summary.chars().enumerate() {
+            let cx = area.x + 1 + i as u16;
+            if cx < area.x + area.width {
+                buf.get_mut(cx, area.y).set_char(ch).set_style(Style::default().fg(theme.accent));
+            }
+        }
+
         let header_style = Style::default()
             .fg(Color::DarkGray)
             .bg(theme.bg)
             .add_modifier(Modifier::BOLD);
+        let header_y = area.y + 1;
         let headers = [
             (" PID", SortField::Pid),
             (" NAME", SortField::Name),
@@ -1040,14 +1036,14 @@ impl Applet for TaskManagerApplet {
             for (j, ch) in display.chars().enumerate() {
                 let cx = hx + j as u16;
                 if cx < area.x + area.width {
-                    buf.get_mut(cx, area.y).set_char(ch).set_style(style);
+                    buf.get_mut(cx, header_y).set_char(ch).set_style(style);
                 }
             }
             hx += 10;
         }
 
         // sep
-        let sep_y = area.y + 1;
+        let sep_y = area.y + 2;
         if sep_y < area.y + area.height {
             for cx in area.x + 1..area.x + area.width - 1 {
                 buf.get_mut(cx, sep_y)
@@ -1056,14 +1052,14 @@ impl Applet for TaskManagerApplet {
             }
         }
 
-        let max_visible = area.height.saturating_sub(3) as usize;
+        let max_visible = area.height.saturating_sub(4) as usize;
         for i in 0..max_visible {
             let idx = self.scroll + i;
             if idx >= self.processes.len() {
                 break;
             }
             let p = &self.processes[idx];
-            let y = area.y + 2 + i as u16;
+            let y = area.y + 3 + i as u16;
             if y >= area.y + area.height {
                 break;
             }

@@ -3,7 +3,7 @@ use ratatui::{
     backend::CrosstermBackend,
     buffer::Buffer,
     layout::Rect,
-    style::{Modifier, Style},
+    style::Style,
     widgets::Widget,
     Frame, Terminal,
 };
@@ -45,8 +45,8 @@ pub struct App {
     pub os_info: OsInfo,
     pub bg_mode: BgMode,
     pub notifications: Vec<Notification>,
-    pub show_desktop_stash: Option<Vec<u64>>,
     pub show_widgets: bool,
+    pub analog_clock: bool,
 }
 
 pub struct ContextMenuItem {
@@ -80,8 +80,8 @@ impl App {
             os_info,
             bg_mode: BgMode::Logo,
             notifications: Vec::new(),
-            show_desktop_stash: None,
             show_widgets: true,
+            analog_clock: true,
         }
     }
 
@@ -130,6 +130,16 @@ impl App {
         }
     }
 
+    pub fn toggle_show_desktop(&mut self) {
+        if self.wm.all_minimized() {
+            self.wm.restore_all();
+            self.notify("Windows restored");
+        } else {
+            self.wm.minimize_all();
+            self.notify("Show Desktop");
+        }
+    }
+
     pub fn update(&mut self) {
         self.app_counter += 1;
         self.panel.update();
@@ -150,6 +160,7 @@ impl App {
                     }
                     self.bg_mode = settings.bg_mode();
                     self.show_widgets = settings.show_widgets();
+                    self.analog_clock = settings.analog_clock();
                 }
             }
         }
@@ -171,7 +182,7 @@ impl App {
         
         // Desktop Widgets
         if self.show_widgets {
-            crate::desktop::render_desktop_widgets(area, buf, &self.theme, self.distro, &self.os_info, self.app_counter);
+            crate::desktop::render_desktop_widgets(area, buf, &self.theme, self.distro, &self.os_info, self.app_counter, self.analog_clock);
         }
 
         // Desktop icons
@@ -445,7 +456,10 @@ impl App {
                 PanelHit::WindowButton(id) => {
                     self.wm.toggle_minimize(id);
                 }
-                PanelHit::Clock | PanelHit::None => {}
+                PanelHit::Clock => {
+                    self.toggle_show_desktop();
+                }
+                PanelHit::None => {}
             }
             return;
         }
